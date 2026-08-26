@@ -682,10 +682,11 @@ function renderStats(){
     + '<div class="panel"><h2>Mavzular — zaifidan boshlab</h2><div class="hbs">'+topicRows+'</div></div>'
 
     + '<div class="panel"><h2>Rasmlar</h2>'
-      + '<div class="examout" style="margin:0 0 10px">Barcha savol rasmlari eavtotalim.uz saytidan yuklanadi. '
-      + 'Wi-Fi’da bir marta oldindan yuklab qo‘ysangiz, keyin ular brauzer keshidan chiqadi — sekin internetda ham darrov ochiladi.</div>'
-      + '<button class="ghost" id="imgChkBtn">Barcha rasmlarni oldindan yuklash</button>'
-      + '<div class="examout" id="imgChk">871 ta rasm · taxminan 60–90 MB trafik.</div></div>'
+      + '<div class="examout" style="margin:0 0 10px">Rasmlar eavtotalim.uz serveridan keladi va u bir vaqtda ko‘p '
+      + 'so‘rovni ko‘tarolmaydi — shuning uchun ilova ularni navbat bilan, sekin so‘raydi. '
+      + 'Wi-Fi’da oldindan yuklab qo‘ysangiz, keyin keshdan darrov ochiladi.</div>'
+      + '<button class="ghost" id="imgChkBtn">«'+esc(bulkLabel().nm)+'» rasmlarini yuklash ('+bulkLabel().n+' ta)</button>'
+      + '<div class="examout" id="imgChk">Bosh sahifada blokni almashtirsangiz, shu yerda ham o‘zgaradi.</div></div>'
 
     + '<div class="panel"><h2>Imtihonga tayyorgarlik</h2>'
       + '<div class="examrow"><input type="date" id="examDate" value="'+esc(ST.x)+'">'
@@ -704,46 +705,64 @@ function renderStats(){
   el("imgChkBtn").onclick=checkImages;
 }
 
-/* Barcha rasmlarni oldindan yuklash — ham keshga soladi, ham ochilmaganini aniqlaydi */
-let imgChkRun=false;
+/* Tanlangan blok rasmlarini oldindan yuklash — o‘sha bitta navbat orqali,
+   ya’ni serverni bosmaydi. Istagan payt to‘xtatsa bo‘ladi. */
+let bulkRun=false, bulkStop=false;
+function bulkList(){
+  const d=sel.deck;
+  let a=D.filter(x=>x.im);
+  if(/^[1-5]$/.test(d)) a=a.filter(x=>x.d==d);
+  else if(d.indexOf("T:")===0) a=a.filter(x=>x.t===d.slice(2));
+  return a;
+}
+function bulkLabel(){
+  const d=sel.deck, n=bulkList().length;
+  const nm=/^[1-5]$/.test(d)?("KUN "+d):(d.indexOf("T:")===0?d.slice(2):"Barcha savollar");
+  return {nm,n};
+}
 function checkImages(){
-  if(imgChkRun) return;
-  imgChkRun=true;
-  const btn=el("imgChkBtn"), out=el("imgChk"), list=D.filter(x=>x.im);
-  btn.disabled=true; btn.textContent="Yuklanmoqda…";
+  const btn=el("imgChkBtn"), out=el("imgChk");
+  if(bulkRun){ bulkStop=true; btn.textContent="To‘xtatilmoqda…"; return; }
+  const list=bulkList().filter(x=>!imgOK.has(x.im));
+  if(!list.length){ out.innerHTML="<b>Hammasi keshda</b> — bu blokning rasmlari allaqachon yuklangan."; return; }
+  bulkRun=true; bulkStop=false;
+  btn.textContent="To‘xtatish";
   const bad=[]; let done=0, idx=0;
-  function one(u){
-    return new Promise(res=>{
-      const im=new Image(); im.referrerPolicy="no-referrer";
-      const t=setTimeout(()=>{ im.onload=im.onerror=null; res(false); },15000);
-      im.onload =()=>{ clearTimeout(t); imgOK.add(u); res(true); };
-      im.onerror=()=>{ clearTimeout(t); res(false); };
-      im.src=u;
-    });
+  async function attempt(u){
+    for(let t=0;t<=2;t++){
+      const src=await loadImage(u,9,t);
+      if(src) return src;
+      if(bulkStop) return null;
+      await sleep(600+t*900);
+    }
+    return null;
   }
-  function worker(){
-    if(idx>=list.length) return Promise.resolve();
+  function step(){
+    if(bulkStop || idx>=list.length) return Promise.resolve();
     const x=list[idx++];
-    return one(x.im).then(ok=>{
-      if(!ok) bad.push(x.i);
-      done++;
-      if(done%10===0 || done===list.length){
-        const o=el("imgChk");
-        if(o) o.innerHTML="Yuklanmoqda… <b>"+done+"/"+list.length+"</b>"
-          + (bad.length?" · ochilmagani: <b>"+bad.length+"</b>":"");
-      }
-      return worker();
-    });
+    return attempt(x.im)
+      .then(src=>{
+        if(!src) bad.push(x.i);
+        done++;
+        if(done%5===0 || done===list.length){
+          const o=el("imgChk");
+          if(o) o.innerHTML="Yuklanmoqda… <b>"+done+"/"+list.length+"</b>"
+            + (bad.length?" · ochilmagani: <b>"+bad.length+"</b>":"");
+        }
+        return step();
+      });
   }
-  const workers=[]; for(let k=0;k<6;k++) workers.push(worker());
-  Promise.all(workers).then(()=>{
-    imgChkRun=false;
+  Promise.all([step(),step()]).then(()=>{
+    bulkRun=false;
     const b=el("imgChkBtn"), o=el("imgChk");
-    if(b){ b.disabled=false; b.textContent="Qaytadan tekshirish"; }
-    if(o) o.innerHTML = bad.length
-      ? '<b>'+bad.length+'</b> ta rasm ochilmadi ('+list.length+' tadan). Qolgani keshga tushdi.<br>'
-        + 'Ochilmagan savollar: '+bad.slice(0,40).join(", ")+(bad.length>40?" …":"")
-      : '<b>Hammasi joyida</b> — '+list.length+' ta rasmning barchasi yuklandi va keshga tushdi.';
+    if(b) b.textContent = bulkStop ? "Davom ettirish" : "Qaytadan tekshirish";
+    if(!o) return;
+    if(bulkStop) o.innerHTML="To‘xtatildi. <b>"+done+"</b> ta rasm keshga tushdi.";
+    else o.innerHTML = bad.length
+      ? '<b>'+bad.length+'</b> ta rasm ochilmadi ('+list.length+' tadan), qolgani keshga tushdi.<br>'
+        + 'Ochilmagan savollar: '+bad.slice(0,30).join(", ")+(bad.length>30?" …":"")
+        + '<br>Ular ustida yana bir bor bosib ko‘ring — server band bo‘lgan bo‘lishi mumkin.'
+      : '<b>Hammasi joyida</b> — '+list.length+' ta rasm yuklandi va keshga tushdi.';
   });
 }
 function paintReadout(days){
@@ -758,65 +777,89 @@ function paintReadout(days){
 el("statsBtn").onclick=()=>{ actSel=null; renderStats(); show("stats"); };
 el("statsBack").onclick=()=>{ show("home"); };
 
-/* =========================== rasmlarni yuklash =========================== */
-/* Sekin yoki uzilib qoladigan internetda rasm chiqmay qolardi. Endi:
-   1) 3 marta qayta uriniladi (har safar kechroq, keshni chetlab o‘tib),
-   2) yuklanayotgani ko‘rinib turadi,
-   3) baribir chiqmasa — «Qayta urinish» va brauzerda ochish tugmasi,
-   4) keyingi 3 ta savolning rasmi oldindan yuklab qo‘yiladi. */
-const imgOK=new Set();
+/* =========================== rasmlarni yuklash ===========================
+   MUAMMO: eavtotalim.uz serveri bir vaqtda ko‘p so‘rov kelsa, rasm bermay qo‘yadi.
+   O‘lchab ko‘rildi: ketma-ket so‘ralganda 100% ochiladi, 6 tadan bir vaqtda
+   so‘ralganda 871 tadan 866 tasi kelmadi. Tez surib ketilganda eski savolning
+   rasmi hali yuklanayotgan bo‘lardi va so‘rovlar bir-birining ustiga chiqardi —
+   shundan «ba’zi rasmlar ko‘rinmaydi» chiqqan.
+   YECHIM: bitta umumiy navbat, bir vaqtda ko‘pi bilan 2 ta so‘rov, ko‘rinib
+   turgan savol navbatning boshiga o‘tadi, xato bo‘lsa kechikib qayta uriniladi,
+   xatolar ketma-ket kelsa sur’at o‘zi pasayadi. */
+const imgOK=new Map();          /* url -> haqiqatda ishlagan manzil */
+let inflight=0, MAXC=2, qGap=90, failStreak=0;
+const iq=[];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function bust(u,n){ return n ? u+(u.indexOf("?")<0?"?r=":"&r=")+n : u; }
 function openOutside(u){
   try{ if(TG && TG.openLink){ TG.openLink(u); return; } }catch(_){}
   window.open(u,"_blank","noopener");
 }
-function attachImg(imgEl,url){
+function pump(){
+  while(inflight<MAXC && iq.length){
+    iq.sort((a,b)=>a.prio-b.prio);
+    const job=iq.shift();
+    if(imgOK.has(job.url)){ job.cb(imgOK.get(job.url)); continue; }
+    inflight++; fire(job);
+  }
+}
+function fire(job){
+  const src=bust(job.url,job.tries);
+  const im=job.el||new Image();   /* ko‘rinib turgan rasm o‘zi yuklanadi — ikki marta so‘ralmasin */
+  let settled=false;
+  const finish=ok=>{
+    if(settled) return; settled=true;
+    clearTimeout(t); inflight--;
+    if(ok){ imgOK.set(job.url,src); failStreak=0; MAXC=2; qGap=90; }
+    else { failStreak++; if(failStreak>=3){ MAXC=1; qGap=700; } }
+    job.cb(ok?src:null);
+    setTimeout(pump,qGap);
+  };
+  const t=setTimeout(()=>finish(false),14000);
+  im.onload=()=>finish(true);
+  im.onerror=()=>finish(false);
+  im.src=src;
+}
+/* prio: 0 = ko‘rinib turgan savol, 5 = oldindan yuklash, 9 = ommaviy yuklash */
+function loadImage(url,prio,tries,imgEl){
+  return new Promise(res=>{ iq.push({url,prio:prio||0,tries:tries||0,el:imgEl||null,cb:res}); pump(); });
+}
+
+let imgToken=0;
+async function attachImg(imgEl,url){
+  const my=++imgToken;
   const box=el("imgstate"), hint=el("zoomhint");
-  let tries=0, timer=null;
   function state(s){
-    if(!box) return;
-    if(s==="ok"){
-      box.style.display="none"; imgEl.style.display="block"; if(hint) hint.style.display="";
-    }else if(s==="load"){
-      box.style.display="flex"; imgEl.style.display="none"; if(hint) hint.style.display="none";
-      box.innerHTML='<span class="spin"></span><span>Rasm yuklanmoqda…</span>';
-    }else{
-      box.style.display="flex"; imgEl.style.display="none"; if(hint) hint.style.display="none";
-      box.innerHTML='<span><b>Rasm ochilmadi.</b><br>Internetni tekshiring — savolga baribir javob bera olasiz.</span>'
+    if(!box||my!==imgToken) return;
+    box.style.display = s==="ok" ? "none" : "flex";
+    imgEl.style.display = s==="ok" ? "block" : "none";
+    if(hint) hint.style.display = s==="ok" ? "" : "none";
+    if(s==="load") box.innerHTML='<span class="spin"></span><span>Rasm yuklanmoqda…</span>';
+    else if(s==="fail"){
+      box.innerHTML='<span><b>Rasm ochilmadi.</b><br>Savolga baribir javob bera olasiz.</span>'
         + '<span class="btns"><button id="imgRetry">Qayta urinish</button>'
         + '<button class="alt" id="imgOpen">Brauzerda ochish</button></span>';
-      const r=el("imgRetry"); if(r) r.onclick=ev=>{ ev.stopPropagation(); tries=0; go(); };
+      const r=el("imgRetry"); if(r) r.onclick=ev=>{ ev.stopPropagation(); attachImg(imgEl,url); };
       const o=el("imgOpen");  if(o) o.onclick=ev=>{ ev.stopPropagation(); openOutside(url); };
     }
   }
-  function go(){
-    clearTimeout(timer);
-    state("load");
-    imgEl.onload=()=>{ clearTimeout(timer); imgOK.add(url); state("ok"); };
-    imgEl.onerror=()=>{
-      clearTimeout(timer);
-      if(tries<3){ tries++; timer=setTimeout(()=>{ imgEl.src=bust(url,tries); }, tries*700); }
-      else state("fail");
-    };
-    /* juda sekin bo‘lsa ham qayta uriniladi */
-    timer=setTimeout(()=>{
-      if(imgEl.complete && imgEl.naturalWidth>0){ imgOK.add(url); state("ok"); return; }
-      if(tries<3){ tries++; imgEl.src=bust(url,tries); }
-      else state("fail");
-    }, 9000);
-    imgEl.src=bust(url,tries);
-    if(imgEl.complete && imgEl.naturalWidth>0){ clearTimeout(timer); imgOK.add(url); state("ok"); }
+  if(imgOK.has(url)){ imgEl.src=imgOK.get(url); state("ok"); return; }
+  state("load");
+  const waits=[700,1800,3500];
+  for(let t=0;t<=3;t++){
+    const src=await loadImage(url,0,t,imgEl);
+    if(my!==imgToken) return;                    /* boshqa savolga o‘tib ketildi */
+    if(src){ if(imgEl.src!==src) imgEl.src=src; state("ok"); return; }
+    if(t<3) await sleep(waits[t]);
+    if(my!==imgToken) return;
   }
-  go();
+  state("fail");
 }
+/* Keyingi savollarning rasmi — past navbatda, ko‘rinib turganiga xalaqit bermaydi */
 function preloadNext(n){
   for(let k=1;k<=n && k<deck.length;k++){
     const u=deck[k].im;
-    if(!u||imgOK.has(u)) continue;
-    const im=new Image();
-    im.referrerPolicy="no-referrer";
-    im.onload=()=>imgOK.add(u);
-    im.src=u;
+    if(u && !imgOK.has(u)) loadImage(u,5,0);
   }
 }
 
@@ -843,7 +886,7 @@ function next(){
   const tag = lv>=2 ? '<i class="tagr">takrorlash</i>'
             : (lv===1 ? '<i class="tagr" style="background:#fdeaea;color:#c23b3b">xato qilgansiz</i>' : '');
   el("stage").innerHTML='<div class="card" id="card">'
-    + (cur.im?'<img id="qimg" alt="Savol rasmi" referrerpolicy="no-referrer" decoding="async" style="display:none">'
+    + (cur.im?'<img id="qimg" alt="Savol rasmi" decoding="async" style="display:none">'
               +'<div class="zoomhint" id="zoomhint" style="display:none">bosing ⤢</div>'
               +'<div class="imgstate" id="imgstate"></div>':'')
     + '<div class="q"><i>#'+cur.i+'</i> '+cur.q+tag+'</div>'
